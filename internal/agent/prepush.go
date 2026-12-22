@@ -90,11 +90,14 @@ const (
 	gitFlagInsideTree    = "--is-inside-work-tree"
 	gitFlagAbbrevRef     = "--abbrev-ref"
 	gitFlagSymbolicFull  = "--symbolic-full-name"
+	gitFlagShort         = "--short"
 	gitRefUpstream       = "@{u}"
 	gitRefHEAD           = "HEAD"
+	gitRefOriginHEAD     = "refs/remotes/origin/HEAD"
 	gitPrefixOrigin      = "origin/"
 	gitPrefixRefsTags    = "refs/tags/"
 	gitPrefixRefsHeads   = "refs/heads/"
+	gitPrefixRefsRemotes = "refs/remotes/"
 	gitRefRangeSep       = "..."
 	shellQuoteSingle     = '\''
 	shellQuoteDouble     = '"'
@@ -814,7 +817,8 @@ func gitTrackedWorktreeDiffersFromHEAD(repoRoot string) ([]string, error) {
 
 // DetectPushBaseRef selects the closest base branch (e.g., origin/dev vs origin/main) for pre-push incremental checks.
 func DetectPushBaseRef(repoRoot, targetBranch string) string {
-	if targetBranch != "" {
+	remoteDefaultRef := gitRemoteDefaultRef(repoRoot)
+	if targetBranch != "" && isDefaultBaseBranch(targetBranch, remoteDefaultRef) {
 		candidate := gitPrefixOrigin + targetBranch
 		if gitRefExists(repoRoot, candidate) {
 			return candidate
@@ -830,19 +834,35 @@ func DetectPushBaseRef(repoRoot, targetBranch string) string {
 		}
 	}
 
-	// Include upstream branch only when it differs from the current branch name (e.g., tracking origin/dev).
-	if up := gitUpstreamRef(repoRoot); up != "" {
+	// Include upstream branch only when it is a base/parent branch rather than the current or pushed feature branch itself
+	// (e.g., tracking origin/dev or a stacked parent PR branch, never origin/<pr-branch>).
+	up := gitUpstreamRef(repoRoot)
+	if up != "" {
 		cur := gitCurrentBranch(repoRoot)
-		if cur == "" || up != gitPrefixOrigin+cur {
+		sameAsCur := isSameBranchRemoteRef(repoRoot, up, cur) && !isDefaultBaseBranch(cur, remoteDefaultRef)
+		sameAsTarget := isSameBranchRemoteRef(repoRoot, up, targetBranch) && !isDefaultBaseBranch(targetBranch, remoteDefaultRef)
+		if !sameAsCur && !sameAsTarget {
 			addCandidate(up)
 		}
 	}
 	for _, ref := range remoteBaseCandidates {
 		addCandidate(ref)
 	}
+	if remoteDefaultRef != "" {
+		addCandidate(remoteDefaultRef)
+	}
 	if len(candidates) == 0 {
 		for _, ref := range localBaseCandidates {
 			addCandidate(ref)
+		}
+	}
+	// Last-resort fallback for repositories without standard default branches (dev/main/master/origin/HEAD).
+	if len(candidates) == 0 {
+		if targetBranch != "" {
+			addCandidate(gitPrefixOrigin + targetBranch)
+		}
+		if up != "" {
+			addCandidate(up)
 		}
 	}
 	if len(candidates) == 0 {
@@ -870,6 +890,45 @@ func DetectPushBaseRef(repoRoot, targetBranch string) string {
 		}
 	}
 	return bestRef
+}
+
+func isDefaultBaseBranch(branch, remoteDefaultRef string) bool {
+	if branch == "" {
+		return false
+	}
+	for _, b := range localBaseCandidates {
+		if branch == b {
+			return true
+		}
+	}
+	return remoteDefaultRef != "" && gitPrefixOrigin+branch == remoteDefaultRef
+}
+
+func isSameBranchRemoteRef(repoRoot, remoteRef, branch string) bool {
+	if remoteRef == "" || branch == "" {
+		return false
+	}
+	if remoteRef == branch || remoteRef == gitPrefixOrigin+branch {
+		return true
+	}
+	if slash := strings.Index(remoteRef, shellSlash); slash > 0 && remoteRef[slash+1:] == branch {
+		return gitRefExists(repoRoot, gitPrefixRefsRemotes+remoteRef)
+	}
+	return false
+}
+
+func gitRemoteDefaultRef(repoRoot string) string {
+	cmd := exec.Command(gitBinName, gitSubcmdSymbolicRef, gitFlagQuiet, gitFlagShort, gitRefOriginHEAD)
+	cmd.Dir = repoRoot
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	ref := strings.TrimSpace(string(out))
+	if !strings.HasPrefix(ref, gitPrefixOrigin) || ref == gitPrefixOrigin+gitRefHEAD || strings.HasPrefix(ref, shellDash) {
+		return ""
+	}
+	return ref
 }
 
 func isInsideGitWorkTree(dir string) bool {
