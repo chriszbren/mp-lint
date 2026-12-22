@@ -377,3 +377,64 @@ var _ = contract.Version
 		t.Fatalf("expected only business literal pending_review to trigger literal-repeated-in-change, got: %v", repeated)
 	}
 }
+
+func TestBuildImportCatalogDiscoversNestedMonorepoManifests(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"frontend/apps/web/package.json": `{
+  "name": "@acme/web",
+  "dependencies": {
+    "lucide-react": "^0.500.0",
+    "@tanstack/react-query": "^5.0.0"
+  }
+}`,
+		"frontend/packages/ui/package.json": `{
+  "name": "@acme/ui"
+}`,
+		"frontend/apps/web/tsconfig.json": `{
+  "compilerOptions": {
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  }
+}`,
+		"services/worker/pyproject.toml": `[project]
+dependencies = ["httpx>=0.27.0"]
+`,
+		"frontend/apps/web/node_modules/ignored-pkg/package.json": `{
+  "name": "should-be-ignored-from-node-modules"
+}`,
+	}
+	for rel, content := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cat := BuildImportCatalog(dir)
+	tsSrc := `import { Search } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Button } from "@acme/ui";
+import { api } from "@/lib/api";
+import { ghost } from "should-be-ignored-from-node-modules";
+import { fake } from "definitely-not-declared";
+`
+	tsFindings := CheckHallucinatedImports(cat, "frontend/apps/web/src/page.tsx", "tsx", tsSrc)
+	gotTS := make([]string, 0, len(tsFindings))
+	for _, f := range tsFindings {
+		gotTS = append(gotTS, f.Message)
+	}
+	if len(gotTS) != 2 || !strings.Contains(strings.Join(gotTS, "\n"), "definitely-not-declared") || !strings.Contains(strings.Join(gotTS, "\n"), "should-be-ignored-from-node-modules") {
+		t.Fatalf("expected only undeclared/node_modules packages to warn, got: %v", gotTS)
+	}
+
+	pySrc := "import httpx\nimport nonexistent_hallucinated_lib\n"
+	pyFindings := CheckHallucinatedImports(cat, "services/worker/main.py", "python", pySrc)
+	if len(pyFindings) != 1 || !strings.Contains(pyFindings[0].Message, "nonexistent_hallucinated_lib") {
+		t.Fatalf("expected only nonexistent_hallucinated_lib to warn, got: %+v", pyFindings)
+	}
+}

@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/machinepulse-ai/mp-lint/internal/config"
+	"github.com/machinepulse-ai/mp-lint/internal/types"
 )
 
 func TestSetupAndUninstallAllThreeAgents(t *testing.T) {
@@ -380,5 +382,82 @@ func TestSetupUninstallPreservesUserFilesInSkillDir(t *testing.T) {
 	}
 	if raw, rerr := os.ReadFile(nestedUser); rerr != nil || string(raw) != "team-only" {
 		t.Fatalf("nested user file lost on uninstall: err=%v raw=%q", rerr, string(raw))
+	}
+}
+
+func TestHookFastScopesToWorkingTreeAddedLines(t *testing.T) {
+	repo := t.TempDir()
+	t.Setenv(config.EnvCacheDir, t.TempDir())
+	t.Setenv(config.EnvXDGConfig, t.TempDir())
+
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+	runGit("init", "-q")
+	runGit("config", "user.name", "Test")
+	runGit("config", "user.email", "test@example.invalid")
+
+	legacyFile := filepath.Join(repo, "legacy_test.go")
+	baseContent := "package p\nimport \"testing\"\nfunc TestLegacyEmpty(t *testing.T) {}\n"
+	if err := os.WriteFile(legacyFile, []byte(baseContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "legacy_test.go")
+	runGit("commit", "-q", "-m", "initial legacy debt")
+
+	// Append a clean helper without touching the pre-existing empty test on line 3.
+	cleanEdit := baseContent + "\nfunc helperOK(t *testing.T) { t.Helper() }\n"
+	if err := os.WriteFile(legacyFile, []byte(cleanEdit), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := runFastHookCheck(context.Background(), repo, []string{"legacy_test.go"})
+	if err != nil {
+		t.Fatalf("runFastHookCheck failed: %v", err)
+	}
+	if rep.BlockingCount != 0 {
+		t.Fatalf("expected 0 blocking findings for untouched legacy line, got %d: %+v", rep.BlockingCount, rep.Findings)
+	}
+
+	// Adding a brand-new empty test on line 6 MUST still be caught and blocked.
+	badEdit := cleanEdit + "func TestNewEmpty(t *testing.T) {}\n"
+	if err := os.WriteFile(legacyFile, []byte(badEdit), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rep2, err := runFastHookCheck(context.Background(), repo, []string{"legacy_test.go"})
+	if err != nil {
+		t.Fatalf("runFastHookCheck failed on new issue: %v", err)
+	}
+	if rep2.BlockingCount != 1 || len(rep2.Findings) != 1 || rep2.Findings[0].Line != 6 {
+		t.Fatalf("expected exactly 1 blocking finding on new line 6, got blocking=%d findings=%+v", rep2.BlockingCount, rep2.Findings)
+	}
+}
+
+func TestHookFastDefersPolicyMarkedJudgeFamilies(t *testing.T) {
+	findings := []types.Finding{
+		{Rule: "go-magic-string", Family: "noisy-literals", Severity: types.SeverityError, File: "a.go", Line: 10},
+		{Rule: "py-except-pass", Family: "error-handling", Severity: types.SeverityError, File: "b.py", Line: 5},
+		{Rule: "go-package-file-count", Severity: types.SeverityError, File: "c.go", Line: 1},
+	}
+	pol := &types.Policy{
+		SchemaVersion: 1,
+		JudgeFamilies: map[string]types.JudgeFamily{
+			"noisy-literals": {Question: "Is this a real business literal?", Rules: []string{"go-magic-string"}, DeferInFastHook: true},
+			"error-handling": {Question: "Does this swallow an error?", Rules: []string{"py-except-pass"}, DeferInFastHook: false},
+		},
+	}
+	applyFastHookDeferrals(findings, pol)
+	if findings[0].Severity != types.SeverityWarning || !strings.Contains(findings[0].FixHint, "Deferred in hook-fast") {
+		t.Fatalf("expected defer_in_fast_hook family to downgrade to warning with hint, got %+v", findings[0])
+	}
+	if findings[1].Severity != types.SeverityError {
+		t.Fatalf("expected non-deferred judge family to stay error, got %+v", findings[1])
+	}
+	if findings[2].Severity != types.SeverityError {
+		t.Fatalf("expected deterministic rule without family to stay error, got %+v", findings[2])
 	}
 }

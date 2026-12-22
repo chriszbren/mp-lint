@@ -31,7 +31,14 @@ func TestValidatePolicyRaw(t *testing.T) {
 		"noise_below_permille": {"default": 150, "error-handling": 200},
 		"gate_overrides": {"large-linear-function": "warning"},
 		"max_questions_per_request": 250,
-		"max_cost_usd_per_run": 0.5
+		"max_cost_usd_per_run": 0.5,
+		"judge_families": {
+			"noisy-style": {
+				"rules": ["go-magic-string"],
+				"question": "Is this literal an unextracted business constant?",
+				"defer_in_fast_hook": true
+			}
+		}
 	}`)
 	pol, err := ValidatePolicyRaw(validJSON, true)
 	if err != nil {
@@ -39,6 +46,9 @@ func TestValidatePolicyRaw(t *testing.T) {
 	}
 	if pol.NoiseBelowPermille["error-handling"] != 200 {
 		t.Fatalf("unexpected bound: %d", pol.NoiseBelowPermille["error-handling"])
+	}
+	if !pol.JudgeFamilies["noisy-style"].DeferInFastHook {
+		t.Fatalf("expected judge_families.noisy-style.defer_in_fast_hook=true, got %+v", pol.JudgeFamilies["noisy-style"])
 	}
 
 	invalidCases := []struct {

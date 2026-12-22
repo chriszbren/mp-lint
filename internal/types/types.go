@@ -122,12 +122,13 @@ type RuleParams struct {
 
 // JudgeFamily defines a semantic judge rule family in Policy.
 type JudgeFamily struct {
-	Version      string   `json:"version,omitempty" yaml:"version,omitempty"`
-	Description  string   `json:"description,omitempty" yaml:"description,omitempty"`
-	Question     string   `json:"question" yaml:"question"`
-	Rules        []string `json:"rules,omitempty" yaml:"rules,omitempty"`
-	Escalate     string   `json:"escalate,omitempty" yaml:"escalate,omitempty"`
-	ContextLines int      `json:"context_lines,omitempty" yaml:"context_lines,omitempty"`
+	Version         string   `json:"version,omitempty" yaml:"version,omitempty"`
+	Description     string   `json:"description,omitempty" yaml:"description,omitempty"`
+	Question        string   `json:"question" yaml:"question"`
+	Rules           []string `json:"rules,omitempty" yaml:"rules,omitempty"`
+	Escalate        string   `json:"escalate,omitempty" yaml:"escalate,omitempty"`
+	ContextLines    int      `json:"context_lines,omitempty" yaml:"context_lines,omitempty"`
+	DeferInFastHook bool     `json:"defer_in_fast_hook,omitempty" yaml:"defer_in_fast_hook,omitempty"`
 }
 
 // Policy represents the merged dynamic threshold, gate, and judge family policy.

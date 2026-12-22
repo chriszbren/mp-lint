@@ -218,7 +218,47 @@ type ImportCatalog struct {
 	JSPathPrefix  []string
 }
 
-// BuildImportCatalog scans Python and JS/TS dependency manifests in repoRoot.
+const (
+	manifestWalkMaxDepth = 4
+	pyprojectManifest    = "pyproject.toml"
+	packageJSONManifest  = "package.json"
+	tsconfigManifest     = "tsconfig.json"
+	reqManifestPrefix    = "requirements"
+	reqManifestSuffix    = ".txt"
+
+	skipDirGit         = ".git"
+	skipDirNodeModules = "node_modules"
+	skipDirVendor      = "vendor"
+	skipDirDotVenv     = ".venv"
+	skipDirVenv        = "venv"
+	skipDirDist        = "dist"
+	skipDirBuild       = "build"
+	skipDirNext        = ".next"
+	skipDirOut         = "out"
+	skipDirTarget      = "target"
+	skipDirTestdata    = "testdata"
+	skipDirFixtures    = "fixtures"
+	skipDirPycache     = "__pycache__"
+)
+
+var skipManifestWalkDirs = map[string]bool{
+	skipDirGit:         true,
+	skipDirNodeModules: true,
+	skipDirVendor:      true,
+	skipDirDotVenv:     true,
+	skipDirVenv:        true,
+	skipDirDist:        true,
+	skipDirBuild:       true,
+	skipDirNext:        true,
+	skipDirOut:         true,
+	skipDirTarget:      true,
+	skipDirTestdata:    true,
+	skipDirFixtures:    true,
+	skipDirPycache:     true,
+}
+
+// BuildImportCatalog scans Python and JS/TS dependency manifests in repoRoot,
+// including nested monorepo workspaces (up to depth 4, skipping vendored/build trees).
 func BuildImportCatalog(repoRoot string) *ImportCatalog {
 	cat := &ImportCatalog{
 		RepoRoot:   repoRoot,
@@ -229,41 +269,75 @@ func BuildImportCatalog(repoRoot string) *ImportCatalog {
 		return cat
 	}
 
-	// Python manifests: pyproject.toml, requirements*.txt.
-	if raw, err := os.ReadFile(filepath.Join(repoRoot, "pyproject.toml")); err == nil { // #nosec G304 -- fixed manifest filename under repoRoot
+	var pyProjectPaths []string
+	var reqPaths []string
+	var pkgManifests []string
+	var tsconfigPaths []string
+
+	_ = filepath.WalkDir(repoRoot, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, relErr := filepath.Rel(repoRoot, path)
+		if relErr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if rel == "." {
+				return nil
+			}
+			if skipManifestWalkDirs[d.Name()] {
+				return filepath.SkipDir
+			}
+			depth := strings.Count(filepath.ToSlash(rel), "/") + 1
+			if depth > manifestWalkMaxDepth {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		name := d.Name()
+		switch {
+		case name == pyprojectManifest:
+			pyProjectPaths = append(pyProjectPaths, path)
+		case strings.HasPrefix(name, reqManifestPrefix) && strings.HasSuffix(name, reqManifestSuffix):
+			reqPaths = append(reqPaths, path)
+		case name == packageJSONManifest:
+			pkgManifests = append(pkgManifests, path)
+		case name == tsconfigManifest:
+			tsconfigPaths = append(tsconfigPaths, path)
+		}
+		return nil
+	})
+
+	for _, pp := range pyProjectPaths {
+		raw, err := os.ReadFile(pp) // #nosec G304 -- pyproject.toml manifest walked under repoRoot
+		if err != nil {
+			continue
+		}
 		cat.HasPyManifest = true
 		for _, m := range pyprojectDepRE.FindAllStringSubmatch(string(raw), -1) {
 			cat.PyDeclared[normPyPkg(m[1])] = true
 		}
 	}
-	if matches, err := filepath.Glob(filepath.Join(repoRoot, "requirements*.txt")); err == nil {
-		for _, path := range matches {
-			raw, err := os.ReadFile(path) // #nosec G304 -- requirements manifest matched under repoRoot
-			if err != nil {
+	for _, rp := range reqPaths {
+		raw, err := os.ReadFile(rp) // #nosec G304 -- requirements manifest walked under repoRoot
+		if err != nil {
+			continue
+		}
+		cat.HasPyManifest = true
+		for _, line := range strings.Split(string(raw), "\n") {
+			tr := strings.TrimSpace(line)
+			if tr == "" || strings.HasPrefix(tr, "#") || strings.HasPrefix(tr, "-") {
 				continue
 			}
-			cat.HasPyManifest = true
-			for _, line := range strings.Split(string(raw), "\n") {
-				tr := strings.TrimSpace(line)
-				if tr == "" || strings.HasPrefix(tr, "#") || strings.HasPrefix(tr, "-") {
-					continue
-				}
-				if m := reqLineRE.FindStringSubmatch(tr); m != nil {
-					cat.PyDeclared[normPyPkg(m[1])] = true
-				}
+			if m := reqLineRE.FindStringSubmatch(tr); m != nil {
+				cat.PyDeclared[normPyPkg(m[1])] = true
 			}
 		}
 	}
 
-	// JS/TS manifests: root package.json + monorepo workspace manifests + tsconfig.json paths.
-	pkgManifests := []string{filepath.Join(repoRoot, "package.json")}
-	for _, pat := range []string{"packages/*/package.json", "adapters/*/package.json", "apps/*/package.json", "libs/*/package.json"} {
-		if ws, err := filepath.Glob(filepath.Join(repoRoot, pat)); err == nil {
-			pkgManifests = append(pkgManifests, ws...)
-		}
-	}
 	for _, mp := range pkgManifests {
-		raw, err := os.ReadFile(mp) // #nosec G304 -- workspace package.json manifest under repoRoot
+		raw, err := os.ReadFile(mp) // #nosec G304 -- workspace package.json manifest walked under repoRoot
 		if err != nil {
 			continue
 		}
@@ -286,7 +360,13 @@ func BuildImportCatalog(repoRoot string) *ImportCatalog {
 			}
 		}
 	}
-	if raw, err := os.ReadFile(filepath.Join(repoRoot, "tsconfig.json")); err == nil { // #nosec G304 -- fixed tsconfig.json filename under repoRoot
+
+	seenPrefixes := make(map[string]bool)
+	for _, tp := range tsconfigPaths {
+		raw, err := os.ReadFile(tp) // #nosec G304 -- tsconfig.json manifest walked under repoRoot
+		if err != nil {
+			continue
+		}
 		var ts struct {
 			CompilerOptions struct {
 				Paths map[string][]string `json:"paths"`
@@ -294,7 +374,11 @@ func BuildImportCatalog(repoRoot string) *ImportCatalog {
 		}
 		if json.Unmarshal(raw, &ts) == nil {
 			for k := range ts.CompilerOptions.Paths {
-				cat.JSPathPrefix = append(cat.JSPathPrefix, strings.TrimSuffix(k, "*"))
+				prefix := strings.TrimSuffix(k, "*")
+				if prefix != "" && !seenPrefixes[prefix] {
+					seenPrefixes[prefix] = true
+					cat.JSPathPrefix = append(cat.JSPathPrefix, prefix)
+				}
 			}
 		}
 	}

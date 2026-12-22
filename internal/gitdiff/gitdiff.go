@@ -86,19 +86,92 @@ func ChangedAgainstBase(repoRoot, baseRef string) (*Changes, error) {
 }
 
 const (
-	gitCmdName       = "git"
-	gitSubMergeBase  = "merge-base"
-	gitSubDiff       = "diff"
-	gitRefHEAD       = "HEAD"
-	gitFlagConfig    = "-c"
-	gitCfgQuotePath  = "core.quotepath=false"
-	gitFlagUnified0  = "--unified=0"
-	gitFlagNoColor   = "--no-color"
-	gitFlagSrcPrefix = "--src-prefix=a/"
-	gitFlagDstPrefix = "--dst-prefix=b/"
-	gitFlagFilter    = "--diff-filter=ACMR"
-	gitDashPrefix    = "-"
+	gitCmdName          = "git"
+	gitSubMergeBase     = "merge-base"
+	gitSubDiff          = "diff"
+	gitSubRevParse      = "rev-parse"
+	gitSubLsFiles       = "ls-files"
+	gitRefHEAD          = "HEAD"
+	gitFlagConfig       = "-c"
+	gitCfgQuotePath     = "core.quotepath=false"
+	gitFlagUnified0     = "--unified=0"
+	gitFlagRelative     = "--relative"
+	gitFlagNoColor      = "--no-color"
+	gitFlagSrcPrefix    = "--src-prefix=a/"
+	gitFlagDstPrefix    = "--dst-prefix=b/"
+	gitFlagFilter       = "--diff-filter=ACMR"
+	gitFlagVerify       = "--verify"
+	gitFlagQuiet        = "--quiet"
+	gitFlagOthers       = "--others"
+	gitFlagExcludeStd   = "--exclude-standard"
+	gitPathspecSep      = "--"
+	gitDashPrefix       = "-"
 )
+
+// WorkingTreeAddedLines computes added/modified 1-based line numbers against HEAD for relFiles.
+// Untracked files map to nil (scan the entire new file). Tracked files with no added lines map to
+// an empty set so pre-existing untouched lines are not re-flagged. Returns nil if repoRoot is not
+// a Git repository with a valid HEAD commit (falling back to full-file scanning).
+func WorkingTreeAddedLines(repoRoot string, relFiles []string) map[string]map[int]bool {
+	if repoRoot == "" || len(relFiles) == 0 {
+		return nil
+	}
+	verifyCmd := exec.Command(gitCmdName, gitSubRevParse, gitFlagVerify, gitFlagQuiet, gitRefHEAD)
+	verifyCmd.Dir = repoRoot
+	if err := verifyCmd.Run(); err != nil {
+		return nil
+	}
+
+	var safeFiles []string
+	seen := make(map[string]bool, len(relFiles))
+	for _, raw := range relFiles {
+		norm := filepath.ToSlash(filepath.Clean(raw))
+		if norm == "" || norm == "." || strings.HasPrefix(norm, "..") || strings.HasPrefix(norm, gitDashPrefix) {
+			continue
+		}
+		if !seen[norm] {
+			seen[norm] = true
+			safeFiles = append(safeFiles, norm)
+		}
+	}
+	if len(safeFiles) == 0 {
+		return nil
+	}
+
+	diffArgs := []string{
+		gitFlagConfig, gitCfgQuotePath, gitSubDiff,
+		gitFlagRelative, gitFlagUnified0, gitFlagNoColor, gitFlagSrcPrefix, gitFlagDstPrefix, gitFlagFilter,
+		gitRefHEAD, gitPathspecSep,
+	}
+	diffArgs = append(diffArgs, safeFiles...)
+	diffCmd := exec.Command(gitCmdName, diffArgs...) // #nosec G204 -- fixed git subcommand with validated pathspecs after --
+	diffCmd.Dir = repoRoot
+	diffOut, err := diffCmd.Output()
+	if err != nil {
+		return nil
+	}
+	added := parseUnifiedDiff(string(diffOut))
+
+	untrackedArgs := []string{gitSubLsFiles, gitFlagOthers, gitFlagExcludeStd, gitPathspecSep}
+	untrackedArgs = append(untrackedArgs, safeFiles...)
+	untrackedCmd := exec.Command(gitCmdName, untrackedArgs...) // #nosec G204 -- fixed git subcommand with validated pathspecs after --
+	untrackedCmd.Dir = repoRoot
+	if uOut, uErr := untrackedCmd.Output(); uErr == nil {
+		for _, raw := range strings.Split(strings.TrimSpace(string(uOut)), "\n") {
+			f := filepath.ToSlash(strings.TrimSpace(raw))
+			if f != "" {
+				added[f] = nil
+			}
+		}
+	}
+
+	for _, f := range safeFiles {
+		if _, exists := added[f]; !exists {
+			added[f] = make(map[int]bool)
+		}
+	}
+	return added
+}
 
 // ChangedBetweenBaseAndHEAD collects added/modified files and lines between merge-base(baseRef, HEAD) and committed HEAD only.
 // Unlike ChangedAgainstBase, it excludes unstaged/staged working-tree edits and untracked files.

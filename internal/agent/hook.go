@@ -209,6 +209,8 @@ func RunAGYStop(ctx context.Context, stdin io.Reader, stdout io.Writer, opts Hoo
 	return 0
 }
 
+const fastHookDeferHint = "Deferred in hook-fast (no semantic judge); run `mp-lint check --judge` or let pre-push verify."
+
 func runFastHookCheck(ctx context.Context, absRoot string, relFiles []string) (*types.Report, error) {
 	start := time.Now()
 	cfg, err := config.Resolve(absRoot, config.Overrides{})
@@ -219,6 +221,7 @@ func runFastHookCheck(ctx context.Context, absRoot string, relFiles []string) (*
 	if err != nil {
 		return nil, err
 	}
+	addedLines := gitdiff.WorkingTreeAddedLines(absRoot, relFiles)
 	findings, sgUsed, sgVer, _, err := analyzer.Run(ctx, analyzer.Options{
 		Root:          absRoot,
 		Files:         relFiles,
@@ -226,10 +229,12 @@ func runFastHookCheck(ctx context.Context, absRoot string, relFiles []string) (*
 		AstGrepBin:    cfg.AstGrepBin,
 		ExtraRuleDirs: cfg.RulesDirs,
 		Policy:        pol,
+		AddedLines:    addedLines,
 	})
 	if err != nil {
 		return nil, err
 	}
+	applyFastHookDeferrals(findings, pol)
 	rep := &types.Report{
 		Version:        mplint.Version,
 		Mode:           "hook-fast",
@@ -255,6 +260,28 @@ func runFastHookCheck(ctx context.Context, absRoot string, relFiles []string) (*
 		}
 	}
 	return rep, nil
+}
+
+func applyFastHookDeferrals(findings []types.Finding, pol *types.Policy) {
+	if pol == nil || len(pol.JudgeFamilies) == 0 {
+		return
+	}
+	for i := range findings {
+		f := &findings[i]
+		if f.Exception != "" || f.JudgeNoise || f.Severity != types.SeverityError || f.Family == "" {
+			continue
+		}
+		fam, ok := pol.JudgeFamilies[f.Family]
+		if !ok || !fam.DeferInFastHook {
+			continue
+		}
+		f.Severity = types.SeverityWarning
+		if f.FixHint == "" {
+			f.FixHint = fastHookDeferHint
+		} else if !strings.Contains(f.FixHint, fastHookDeferHint) {
+			f.FixHint = f.FixHint + " " + fastHookDeferHint
+		}
+	}
 }
 
 func finishHook(agentName string, stdout io.Writer, code int) int {

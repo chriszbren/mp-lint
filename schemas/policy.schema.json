@@ -154,6 +154,11 @@
             "minimum": 1,
             "maximum": 40,
             "description": "Optional per-family context radius (lines before/after candidate) overriding rule_params.context_lines."
+          },
+          "defer_in_fast_hook": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, unjudged fast lifecycle hooks (hook run / hook stop) downgrade error findings in this judge family to warnings instead of hard-blocking before semantic judging runs at check --judge / pre-push."
           }
         }
       }
