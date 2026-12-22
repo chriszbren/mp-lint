@@ -7,7 +7,7 @@ set -euo pipefail
 # - Zero actions/cache upload overhead (parallel curl fetch of mp-lint + ast-grep + rules_repo tarball)
 
 MP_LINT_REPO="${INPUT_MP_LINT_REPO:-machinepulse-ai/mp-lint}"
-MP_LINT_VERSION="${INPUT_MP_LINT_VERSION:-v0.2.3}"
+MP_LINT_VERSION="${INPUT_MP_LINT_VERSION:-v0.2.4}"
 AST_GREP_VERSION="${INPUT_AST_GREP_VERSION:-0.51.3}"
 GITHUB_API_BASE="${MP_LINT_GITHUB_API_BASE:-https://api.github.com}"
 GITHUB_WEB_BASE="${MP_LINT_GITHUB_WEB_BASE:-https://github.com}"

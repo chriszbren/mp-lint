@@ -251,10 +251,10 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - uses: machinepulse-ai/mp-lint@v0.2.3
+      - uses: machinepulse-ai/mp-lint@v0.2.4
         with:
           base_ref: HEAD^1
-          mp_lint_version: v0.2.3
+          mp_lint_version: v0.2.4
           require_ast_grep: 'true'
           # Dependabot PRs cannot read Actions secrets; keep deterministic checks active.
           enable_judge: ${{ github.actor != 'dependabot[bot]' }}

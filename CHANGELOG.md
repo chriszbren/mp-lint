@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.4
+
+- Scope unjudged fast lifecycle hooks (`hook run` / `hook stop`) to working-tree added/modified lines against `HEAD` (`git diff --relative --unified=0 HEAD` plus untracked files), avoiding false blocks on untouched legacy lines while still scanning new untracked files in full.
+- Add optional `judge_families.<name>.defer_in_fast_hook` policy flag so noisy judge-calibrated rule families can downgrade from `error` to `warning` in unjudged fast hooks while remaining full `error` under `mp-lint check --judge`, `pre-push`, and CI.
+- Discover nested monorepo manifests (`package.json`, `tsconfig.json`, `pyproject.toml`, `requirements*.txt`) up to depth 4 in `BuildImportCatalog` (skipping build/vendor/cache directories) to eliminate false `hallucinated-import` warnings in multi-level workspaces.
+
 ## 0.2.3
 
 Initial public-ready release of `mp-lint`.
