@@ -1,7 +1,7 @@
 {
   "name": "mp-lint",
   "description": "Fast AST and AI code-quality gate for coding agents: deterministic static checks in milliseconds with optional System 1 decision-model filtering.",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "author": { "name": "MachinePulse" },
   "skills": ["./skills/mp-lint"]
 }

@@ -66,9 +66,9 @@ inputs:
     required: false
     default: ""
   mp_lint_version:
-    description: "mp-lint release version tag (e.g. v0.2.4)"
+    description: "mp-lint release version tag (e.g. v0.2.5)"
     required: false
-    default: "v0.2.4"
+    default: "v0.2.5"
   ast_grep_version:
     description: "Pinned ast-grep release version"
     required: false

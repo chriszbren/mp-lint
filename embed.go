@@ -5,7 +5,7 @@ package mplint
 import "embed"
 
 // Version is the semantic version of the mp-lint CLI.
-const Version = "0.2.4"
+const Version = "0.2.5"
 
 //go:embed schemas/*.json
 var SchemasFS embed.FS

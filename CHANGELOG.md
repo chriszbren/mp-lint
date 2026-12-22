@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5
+
+- Fix `DetectPushBaseRef` in the `pre-push` gate so already-pushed PR branches that merge the default branch (e.g. `git merge origin/main`) diff against the default branch (`merge-base(<default-branch>, HEAD)..HEAD`) instead of `origin/<pr-branch>`, eliminating false-positive blocking findings on untouched legacy files brought in from the default branch while still blocking violations introduced in conflict resolutions, preserving stacked PR parent tracking, and honoring `refs/remotes/origin/HEAD` (#2).
+
 ## 0.2.4
 
 - Scope unjudged fast lifecycle hooks (`hook run` / `hook stop`) to working-tree added/modified lines against `HEAD` (`git diff --relative --unified=0 HEAD` plus untracked files), avoiding false blocks on untouched legacy lines while still scanning new untracked files in full.
